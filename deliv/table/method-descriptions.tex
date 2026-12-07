@@ -1,0 +1,22 @@
+\setlength{\tabcolsep}{5pt} 
+\begin{threeparttable}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabular}[h]{>{\raggedright\arraybackslash}p{5cm}>{\raggedright\arraybackslash}p{4cm}>{\raggedright\arraybackslash}p{5cm}>{\raggedright\arraybackslash}p{6cm}}
+\hline
+Description & Outputs & Main strengths & Main watch-outs \\
+\hline
+\multicolumn{4}{l}{\textbf{Allen}}\\%--pmtables-insert-panel
+Generate many plausible VPops, then select an unweighted subset that matches target population stats & Unweighted set of VPops (parameter sets) & Avoids weight degeneracy; interpretable; flexible distribution matching; easy to enforce plausibility & Needs a big plausible-patient pool; selection can be heuristic/tuning-heavy; may struggle if pool lacks coverage \\
+\hline \multicolumn{4}{l}{\textbf{MAP Bayes}}\\%--pmtables-insert-panel
+For each individual, estimate random effects ($\eta_i$) via MAP using population prior ($\Omega$) & Individual ETAs (and individualized parameters); optionally a VPop library & Efficient individualization; stable with sparse data (shrinkage); integrates naturally with pop modeling & Etas can be biased under high shrinkage/non-identifiability; gives point estimates unless you add sampling; per-VPop optimization cost \\
+\hline \multicolumn{4}{l}{\textbf{SMC-ABC}}\\%--pmtables-insert-panel
+Likelihood-free Bayesian: simulate and accept/reweight parameter samples whose outputs are close to observed summaries & Approximate posterior samples of parameters & Uncertainty-aware; works without explicit likelihood; flexible summaries & Can be computationally expensive (many sims); sensitive to choice of summaries/distance/$\epsilon$; acceptance can be low \\
+\hline \multicolumn{4}{l}{\textbf{GAN}}\\%--pmtables-insert-panel
+Train a generator NN so simulated outputs/features from generated VPops are indistinguishable from real/target distribution & Fast sampler for parameters/features; many new VPops on demand & Highly scalable after training; can learn complex/multimodal distributions. No need to specify residual error likelihood & Training stability/mode collapse; needs diagnostics/constraints for plausibility; can match outputs while hiding unphysical parameters if not constrained \\
+\hline
+\end{tabular}
+\begin{tablenotes}[flushleft]
+\item Source code: script/describe-methods.R
+\item Source file: deliv/table/method-descriptions.tex
+\end{tablenotes}
+\end{threeparttable}

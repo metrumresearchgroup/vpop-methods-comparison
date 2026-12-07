@@ -1,0 +1,17 @@
+\subsection{Synthetic data simulation}
+
+We simulated three synthetic datasets to benchmark the VPop generation methods: a sparse calibration set (10 individuals per arm) mimicking typical low-sample \gls{QSP} data, a dense calibration set (1000 individuals per arm) to establish a performance upper bound, and an independent test set (1000 individuals per arm) held out for validation.
+
+We used the MAPK/ERK signaling pathway model from Kirouac \textit{et al.}\ \cite{Kirouac2017} to simulate relative tumor size at two landmark times, day 28 and day 56.
+The mechanistic model emulates the canonical MAPK/ERK cascade connecting EGFR, RAS, RAF (BRAF and CRAF), MEK, and ERK, along with three ERK-driven negative feedback loops (DUSP-mediated ERK dephosphorylation, SPRY-mediated RAS suppression, and MYC-mediated RTK/EGFR inhibition). 
+Relief of these negative feedback loops upon MEK inhibition (MEKi) or ERK inhibition (ERKi) drives upstream pathway reactivation.
+
+Of the 103 model parameters, we varied two key drivers of tumor dynamics and treatment response to generate our \glspl{VPOP}: $d_{\mathrm{max}}$ (baseline cell death rate) and $w_{\mathrm{OR}}$ (the MAPK pathway dependence parameter).
+The $d_{\mathrm{max}}$ parameter is strictly positive and $w_{\mathrm{OR}}$ must be between 0 and 1\footnote{See https://www.rollingstone.com/music/music-features/dawes-between-zero-one-1075103/ for a non-stastical interpretation.}.
+$w_{\mathrm{OR}}$ dictates the tumor's reliance on the MAPK (ERK) signaling cascade over the alternative PI3K/AKT bypass pathway; consequently, high $w_{\mathrm{OR}}$ confers sensitivity to ERK inhibitors (ERKi) and dictates patient outcomes under targeted therapy.
+To generate the virtual cohorts, we used the \gls{VPOP} parameters provided by \cite{Kirouac2017} to compute a mean vector and covariance matrix in transformed space (using log and logit transformations for strictly positive and bounded parameters, respectively).
+We then drew from the resulting multivariate normal distribution to generate joint $d_{\mathrm{max}}$ and $w_{\mathrm{OR}}$ samples, fixing all other parameters at their population medians.
+
+Relative tumor size was simulated for all three datasets across four treatment scenarios: placebo, Cobimetinib (MEKi) monotherapy, Cetuximab (EGFRi) plus ERKi combination therapy, and Cobimetinib (MEKi) plus ERKi combination therapy.
+Nominal dose amounts and intervals are described in \cite{Kirouac2017}.
+Finally, we applied a small exponential residual observation error: $y_{i,t} = \mathrm{tumor}_{i,t} \times \exp(\varepsilon_{i,t})$, where $\varepsilon_{i,t} \sim \mathrm{Normal}(0, \sigma^2)$ with a variance $\sigma^2 = 0.01$.

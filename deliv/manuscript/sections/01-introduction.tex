@@ -1,0 +1,29 @@
+\section{Introduction}
+
+Generating \glspl{VPOP} is an essential component of \gls{QSP} modeling because these frameworks face a fundamental structural tension: they must be high-dimensional to capture complex biology, yet the empirical data available for calibration are frequently sparse. 
+This imbalance makes uncertainty quantification exceptionally difficult, which is a critical vulnerability because \gls{QSP} outcomes directly guide drug development pipelines. 
+\Glspl{VPOP} solve this by letting us simulate different scenarios that show the spread of possible patient outcomes when exact parameters are unknown.
+
+A \gls{VPOP} is a collection of parameter vectors, where each vector represents an individual patient.
+This collection captures both \gls{IIV} and parameter uncertainty. 
+Separating these two sources of variance is usually impossible, though some methods we discuss can do so. 
+Many workflows start by creating a ``plausible population,'' which is a large pool of parameter combinations that fall within realistic biological bounds. 
+The final \gls{VPOP} is the subset of that pool that closely matches some target distribution of observations. 
+This step-by-step logic forms the foundation of the widely used Allen method \cite{allen2016}.
+
+Exploring ways to overcome the heavy computational burden of this multi-step workflow is an active area of research. 
+For example, Rieger \textit{et al.}\ \cite{rieger2018improving} evaluated several alternative optimization algorithms to accelerate the generation of plausible patients. 
+Their comparative analysis showed a fundamental trade-off: algorithmic modifications that increased computational efficiency often resulted in a loss of parametric heterogeneity, producing a less diverse \gls{VPOP}.
+Iwata \textit{et al.}\ \cite{iwata2025} proposed a method to generate an enriched plausible population via Bayesian optimization, which was then used to train a \gls{ML} surrogate model to generate \glspl{VPOP}. 
+Their results showed that this targeted refinement of the plausible population increased computational efficiency 10-fold without sacrificing the distributional fidelity of the final \gls{VPOP}.
+
+Building upon these prior efforts to balance computational speed and population fidelity, our study evaluates three alternative approaches that move beyond the traditional plausible population paradigm: \gls{MAP} Bayes \cite{LeLouedec2021}, \glspl{GAN} \cite{Parikh2021}, and \gls{SMCABC} \cite{Drovandi2016}. 
+These methods span traditional pharmacometrics (\gls{MAP} Bayes), rigorous statistical computing (\gls{SMCABC}), and modern machine learning (\gls{GAN}). 
+Using a published, complex tumor model \cite{Kirouac2017}, we compared how well each approach captures the central tendency and variability of parameter values and modeled responses. 
+We also benchmarked the computational effort required for each framework, providing a cost-benefit breakdown to guide researchers in selecting the best approach for their own work.
+
+The theoretical properties of these algorithms are already well-established in the statistical and machine learning literature. 
+We do not intend to re-evaluate their baseline operating characteristics or perform exhaustive benchmarking across combinations of sample sizes and parameter dimensions. 
+Our goal is strictly applied: we want to promote the wider adoption of these powerful, under-utilized methods across the \gls{QSP} community.
+We test each framework against two relevant scenarios to gauge performance with dense versus sparse calibration data. 
+This provides practitioners with a starting point for choosing the right computational tool for their own modeling goals and constraints.

@@ -1,0 +1,63 @@
+Version: 1
+
+Packages:
+  - assertthat
+  - bbr
+  - bench
+  - bitops
+  - caTools
+  - data.table
+  - diffobj
+  - here
+  - lastdose
+  - furrr
+  - future
+  - future.batchtools
+  - future.apply
+  - ggsci
+  - hexbin
+  - mapbayr
+  - magick
+  - markdown
+  - mgcv
+  - mrgboxr
+  - mrgda
+  - mrggsave
+  - mrgmisc
+  - mrgsolve
+  - mvtnorm
+  - NMdata
+  - pdftools
+  - pmforest
+  - pmplots
+  - pmtables
+  - review
+  - sessioninfo
+  - styler
+  - templ
+  - tictoc
+  - this.path
+  - tidyverse
+  - vpc
+  - yaml
+  - yspec
+
+Repos:
+  - mrgboxr: https://s3.amazonaws.com/mpn.metworx.dev/releases/mrgboxr/0.2.0
+  - templ: https://s3.amazonaws.com/mpn.metworx.dev/releases/templ/0.4.0
+  - MPN: https://mpn.metworx.com/snapshots/stable/2025-08-18
+  - CRAN: https://cran.rstudio.com
+
+Customizations:
+  Packages:
+  - bbr: {Suggests: true}
+  - templ: {Type: source}
+  - arrow: 
+      Env:
+        NOT_CRAN: 'true'
+        LIBARROW_MINIMAL: 'false'      
+
+Lockfile:
+    Type: renv
+
+Rpath: ${R_EXE_4_4}

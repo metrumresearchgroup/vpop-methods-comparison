@@ -1,0 +1,183 @@
+% !TEX root = manuscript.tex
+\documentclass[11pt]{article}
+
+% ==========================================
+%  PAGE SETUP & CORE PACKAGES
+% ==========================================
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{geometry}
+\geometry{a4paper, margin=1in}
+\usepackage{microtype}
+\usepackage{pdflscape}
+\usepackage{lineno}
+\usepackage{setspace}
+\doublespacing
+
+% ==========================================
+%  TYPOGRAPHY & COLORS
+% ==========================================
+\usepackage{newtxtext}  % Times text font
+\usepackage{newtxmath}  % Matching math
+\usepackage{xcolor}
+
+% Color definitions
+\definecolor{midgray}{gray}{0.6} 
+\definecolor{metrumgreen}{HTML}{4F6469}
+
+% Redefine the line number font to use midgray color
+\renewcommand{\linenumberfont}{\normalfont\tiny\color{midgray}}
+
+% ==========================================
+%  TABLES, FIGURES & UTILITIES
+% ==========================================
+\usepackage{graphicx}
+\usepackage{tabularx}
+\usepackage{booktabs}
+\usepackage{threeparttable}
+\usepackage[textsize=scriptsize]{todonotes}
+\usepackage[font=small, labelfont=bf, labelsep=period]{caption}
+\usepackage{siunitx}
+\sisetup{detect-all}
+
+% Custom column type for clean, left-aligned text with automatic wrapping
+\newcolumntype{L}{>{\raggedright\arraybackslash}X}
+
+% ==========================================
+%  GLOSSARIES
+% ==========================================
+\usepackage[style=superheader,shortcuts,nonumberlist,toc]{glossaries}
+\loadglsentries{glossary.tex}
+\glsdisablehyper
+% \makenoidxglossaries
+\renewcommand*{\glspostdescription}{}
+\renewcommand*{\glsgroupskip}{}
+
+% ==========================================
+%  HEADERS, FOOTERS & SECTION STYLING
+% ==========================================
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+
+% Running Headers & Footers
+\pagestyle{fancy}
+\fancyhf{} 
+\lhead{\small\itshape\color{gray} Tredennick et al.}
+\rhead{\small\itshape\color{gray} Virtual Populations in QSP}
+\cfoot{\small\thepage}
+\renewcommand{\headrulewidth}{0pt}
+
+% Section Header Styling
+\setcounter{secnumdepth}{0} % No section numbering
+\titleformat{\section}{\normalfont\large\bfseries\color{metrumgreen}}{\thesection}{1em}{}
+\titleformat{\subsection}{\normalfont\normalsize\bfseries\itshape\color{metrumgreen}}{\thesubsection}{1em}{}
+
+% Custom Abstract Formatting
+\renewenvironment{abstract}
+ {\small
+  \noindent\rule{\textwidth}{0.4pt}
+  \vspace{-0.5em}
+  \begin{center}
+  \bfseries\color{metrumgreen}\abstractname\vspace{-.5em}\vspace{0pt}
+  \end{center}
+  \list{}{%
+    \setlength{\leftmargin}{1cm}%
+    \setlength{\rightmargin}{\leftmargin}%
+  }%
+  \item\relax\onehalfspacing}
+ {\endlist\vspace{-1em}\noindent\rule{\textwidth}{0.4pt}}
+
+% ==========================================
+%  HYPERLINKS & METADATA
+% ==========================================
+\usepackage[numbers,sort]{natbib}
+\usepackage{hyperref}
+\usepackage{doi}
+\usepackage{orcidlink}
+\usepackage{authblk} 
+
+% Interactive Hyperlinks (hyperref should generally be loaded last)
+\hypersetup{
+    colorlinks=true,
+    urlcolor=metrumgreen,
+    citecolor=metrumgreen,
+    linkcolor=darkgray
+}
+
+% Title
+\title{\LARGE\bfseries\color{metrumgreen} Comparing Standard and Emerging Frameworks for Generating Virtual Populations in Quantitative Systems Pharmacology\thanks{To be submitted to \textit{Quantitative Medicine}}}
+
+% Authors & Affiliations
+\author[1,*]{Andrew T. Tredennick \orcidlink{0000-0003-1254-3339}}
+\author[2]{Ahmed Elmokadem \orcidlink{0000-0002-2412-4986}}
+\author[1]{Matthew Wiens}
+\author[1]{Cole Zmurchok \orcidlink{0000-0003-2368-5658}}
+\author[1]{Timothy Knab}
+\author[1]{Daniel Kirouac \orcidlink{0000-0002-9601-1913}}
+
+\affil[1]{Metrum Research Group, Boston, MA, USA}
+\affil[2]{GlaxoSmithKline (GSK), Collegeville, PA, USA}
+\affil[*]{Corresponding author: \href{mailto:andrewt@metrumrg.com}{andrewt@metrumrg.com}}
+\renewcommand\Affilfont{\small\itshape\color{darkgray}}
+\date{\small\today} 
+
+
+% ==========================================
+%  BEGIN DOCUMENT
+% ==========================================
+\begin{document}
+
+\maketitle
+
+\noindent \textbf{\color{metrumgreen}Keywords:} virtual populations, quantitative systems pharmacology, approximate bayesian computation, generative adversarial network
+
+\vspace{1.5em} 
+
+\noindent \textbf{\color{metrumgreen}Conflict of Interest Statement:} The authors have no conflicts of interest to report.
+
+\vspace{1.5em} 
+
+\noindent \textbf{\color{metrumgreen}Funding Information:} No external funding to report.
+
+\newpage
+
+\linenumbers
+
+\begin{abstract}
+  \input{./sections/00-abstract.tex}
+\end{abstract}
+
+% --- MAIN TEXT ---
+\input{./sections/01-introduction.tex}
+\input{./sections/02-methods.tex}
+\input{./sections/03-results.tex}
+\input{./sections/04-discussion.tex}
+
+% --- ACKNOWLEDGMENTS ---
+\vspace{3em} 
+\section*{Acknowledgements}
+{\footnotesize\color{gray}
+The authors thank Jimena Davis, Yuezhe Li, Daniel Polhamus, and Kiersten Utsey for valuable discussions and feedback during the development of this manuscript. During the preparation of this work, the authors used Claude (Anthropic) for technical assistant with Julia programming and Gemini (Google) for technical assistance with R programming, \LaTeX\ formatting, and manuscript drafting. The writing process was collaborative: the authors provided initial content prompts and outline structures, iteratively refined the AI-generated text, and heavily edited all sections. The authors assume full responsibility for the accuracy, integrity, and final wording of this manuscript.
+\par}
+
+\section*{Author Contributions (CRediT)}
+{\footnotesize\color{gray}
+\noindent\textbf{Conceptualization}: ATT, AE, TK, CZ, DK \\
+\textbf{Methodology}: ATT, AE, MW, TK, CZ, DK \\
+\textbf{Software}: ATT, AE, MW, CZ \\
+\textbf{Formal Analysis}: ATT, AE, MW, CZ \\
+\textbf{Validation}: TBD \\
+\textbf{Resources}: DK \\
+\textbf{Visualization}: ATT, AE \\
+\textbf{Supervision}: CZ, DK \\
+\textbf{Project Administration}: ATT \\
+\textbf{Writing - Original Draft}: ATT \\
+\textbf{Writing - Review \& Editing}: ATT, AE, MW, CZ, TK, DK
+\par}
+
+
+% --- BIBLIOGRAPHY ---
+\bibliographystyle{vancouver} % Standard AMA/Vancouver style
+\bibliography{references}     % Your references.bib file
+
+\end{document}

@@ -1,0 +1,66 @@
+\subsection{Model calibration}
+
+Our goal was to generate \glspl{VPOP} that vary in terms of two parameters, $d_{\mathrm{max}}$ and $w_{\mathrm{OR}}$.
+Model calibration focused on estimating these parameters to recover the individual-specific values that define the \glspl{VPOP}.
+We evaluated four methods: the Allen method \cite{allen2016}, \gls{MAP} Bayes \cite{sheiner1979forecasting}, \gls{SMCABC} \cite{sisson2007sequential, toni2009approximate}, and a \gls{GAN} \cite{goodfellow2014generative, choi2017generating} (Table \ref{tab:vp-methods}).
+We briefly describe the core mechanism of each method below, noting that specific implementation details and hyperparameter configurations will inherently vary depending on the modeling application.
+
+\paragraph{Allen method}
+We developed a custom implementation of the two-stage Allen method \cite{allen2016} in Julia v11.1 \cite{bezanson2017julia}. 
+In the first stage, we generated a plausible patient population by searching for parameter sets ($d_{\mathrm{max}}$ and $w_{\mathrm{OR}}$) that produced simulated outputs within the physiological ranges of the observed data. 
+Rather than simple random sampling and filtering, we used simulated annealing to iteratively search the biologically plausible parameter space. 
+The annealing process was driven by a cost function that penalized simulated outputs falling outside a multi-dimensional hyperbox, defined dynamically as the mean $\pm$ 3 standard deviations of the target clinical data. 
+Once a parameter set successfully walked into this output-space bounding box, it was retained as a ``plausible patient.'' 
+To execute this search, we initialized 20,000 independent simulated annealing restarts, sampling $d_{\mathrm{max}}$ and $w_{\mathrm{OR}}$ in log- and logit-transformed spaces, respectively. 
+The target bounding box and probability distributions were defined across eight dimensions, representing log-tumor size at days 28 and 56 across four independent treatment arms. 
+
+In the second stage, we selected the final \gls{VPOP} from the plausible pool by correcting for the artificial density artifacts introduced during the initial annealing search. 
+We assigned each plausible patient an inclusion probability proportional to the ratio of the target clinical data density (modeled as a multivariate normal distribution) to the local density of the plausible pool (estimated via a $k$-nearest neighbors algorithm). 
+To convert these relative ratios into absolute probabilities, we used a second round of simulated annealing to tune a global scaling factor ($\beta$). 
+This optimization step minimized the summed one-sample Kolmogorov-Smirnov (KS) statistic across all output dimensions, ensuring the simulated outputs of the selected cohort matched the statistical distribution of the target data as closely as possible. 
+
+The independent simulated annealing restarts (stage 1) and $k$-nearest neighbor density evaluations (stage 2) were executed in parallel across 16 CPU cores. 
+Total computational effort (core-minutes) was calculated by multiplying the total elapsed wall-clock time by the number of cores utilized.
+
+\paragraph{MAP Bayes}
+We used the \textbf{mapbayr} R package to perform \gls{MAP} Bayesian estimation \cite{mapbayr}. 
+Following standard pharmacometric practice, we fixed the population typical values and prior \gls{IIV}, then derived empirical Bayes estimates (EBEs) for each individual based on their simulated data. 
+Then, we defined the \gls{VPOP} hyperparameters by computing the sample mean vector and covariance matrix from these individual estimates in transformed parameter space.
+
+\paragraph{SMC-ABC}
+Our \gls{SMCABC} framework was designed to estimate the underlying population-level hyperparameters that define the \gls{VPOP}.
+We assumed a log-normal distribution for $d_{\mathrm{max}}$ and a beta distribution for $w_{\mathrm{OR}}$ because $d_{\mathrm{max}}$ is strictly positive and $w_{\mathrm{OR}}$ is bounded between 0 and 1.
+Consequently, the algorithm estimated four population hyperparameters: the mean and log-transformed standard deviation of the log-normal $d_{\mathrm{max}}$ distribution, and the log-transformed shape parameters ($\alpha$ and $\beta$) of the beta distribution for $w_{\mathrm{OR}}$.
+We assigned uninformative uniform priors to all four hyperparameters in log-space.
+
+We used a summary statistic approach to evaluate the fitness of a proposed set of hyperparameters.
+For each proposed hyperparameter set (particle), we drew a synthetic mini-cohort of 50 virtual individuals per treatment arm and simulated their relative tumor sizes using the \gls{QSP} model.
+We then extracted the 10th, 50th (median), and 90th percentiles of the simulated relative tumor sizes at each observation time (days 28 and 56) across all treatment arms.
+The fitness of the particle was calculated as the Euclidean distance between these simulated percentiles and the corresponding percentiles from the target calibration dataset.
+
+We developed a custom adaptive \gls{SMCABC} function in R to run the algorithm.
+To optimize sampling efficiency, we implemented an adaptive multivariate normal proposal kernel based on the weighted covariance of the previous generation's elite particles, as described by Beaumont et al. \cite{beaumont2009adaptive}.
+We also used an adaptive $\epsilon$ threshold defined by the $\alpha$-quantile ($\alpha = 0.3$) of the distance scores at each generation, terminating the algorithm when the fractional change in $\epsilon$ plateaued \cite{lenormand2013adaptive}.
+The algorithm was initialized with 1,000 particles and allowed to run for a maximum of 50 generations.
+All distance calculations and particle weights were computed in log-space to ensure numerical stability.
+The mini-cohort simulations and Euclidean distance evaluations were executed in parallel across 16 CPU cores at each generation.
+Total computational effort (core-minutes) was calculated by multiplying the total elapsed wall-clock time by the number of cores utilized.
+
+\paragraph{GAN}
+We developed a conditional \gls{GAN} using the \textbf{Flux} \cite{innes2018flux} machine learning library in Julia v11.1 \cite{bezanson2017julia} to directly learn the joint distribution of $d_{\mathrm{max}}$ and $w_{\mathrm{OR}}$. 
+The architecture consisted of a generator network that produced individual-specific parameter sets from random noise, conditioned on the treatment arm, and a discriminator network trained to distinguish between generated and true target patient endpoints (tumor sizes at days 28 and 56).
+
+Standard neural network training requires passing mathematical gradients backward from the final outputs to update the initial parameters. 
+However, the \gls{QSP} model uses a numerical ODE solver that blocks this continuous feedback loop. 
+While adjoint sensitivity methods can force gradients through ODEs, they are often computationally prohibitive for stiff biological systems \cite{chen2018neural, rackauckas2020universal}. 
+We adopted a \gls{SciML} approach by pre-training a neural network surrogate to act as a differentiable emulator for the \gls{QSP} model \cite{kasim2021building}. 
+This surrogate mapped proposed parameters directly to tumor sizes, creating a continuous, computationally efficient path to optimize the generator. 
+We periodically evaluated the generator's outputs using the true \gls{QSP} model during training, ensuring the generated parameters remained strictly anchored to the mechanistic biology.
+
+\begin{landscape}
+  \begin{table}[ht]
+    \centering
+    \caption{Description of methods to generate virtual patient populations.}\label{tab:vp-methods}
+    \input{../table/method-descriptions.tex}
+  \end{table}
+\end{landscape}

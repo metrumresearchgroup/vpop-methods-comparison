@@ -1,0 +1,445 @@
+---
+title: "GAN for PMx Modeling in Julia"
+format: html
+engine: julia
+---
+
+## Introduction
+
+This notebook demonstrates how to use a Generative Adversarial Network (GAN) to create virtual population of the MAPK QSP model (https://web.archive.org/web/20221017123253/https://www.nature.com/articles/s41540-017-0016-1). We train a GAN to generate plausible QSP parameters that reproduce observed tumor size.
+
+![](gan-schematic.png)
+
+*This code works but needs refining*
+
+## Environment Setup
+
+```{julia}
+#using ProjectRoot
+#using Pkg; Pkg.activate(@projectroot)
+cd(@__DIR__)
+using Pkg; Pkg.activate("../..")
+using ProjectRoot
+using Flux, DifferentialEquations, Distributions, Plots, StatsPlots
+using Random: seed!
+using SciMLSensitivity
+using RData, RDatasets
+using Tidier, TidierStrings
+using CSV
+using ComponentArrays
+using Parameters: @unpack
+```
+
+```{julia}
+#seed!(111)  # For reproducibility
+#seed!(1) # works well
+seed!(123) # works
+#seed!(1234)
+```
+
+## Load model
+
+```{julia}
+#include("funcs.jl")
+#include("../../model/julia/mapk.jl")
+include(@projectroot("script", "gan", "funcs.jl"))
+include(@projectroot("model", "julia", "mapk.jl"))
+```
+
+```{julia}
+tspan = (0.0, 56.0)
+prob = ODEProblem(mapkQSP!, u0, tspan, p)
+```
+
+```{julia}
+#vpop = CSV.read("../../data/derived/mapk_vpop.csv", DataFrame)
+vpop = CSV.read(@projectroot("data", "derived", "mapk_vpop.csv"), DataFrame)
+```
+
+```{julia}
+u0_mean, p_mean = compute_mean_params(vpop, prob)
+```
+
+```{julia}
+prob0 = remake(prob; u0=u0_mean, p=p_mean)
+```
+
+```{julia}
+sol = solve(prob0, Tsit5())
+```
+
+```{julia}
+sol_tumor = [sol(ti)[:CELLS] for ti in sol.t]
+```
+
+```{julia}
+plot(sol.t, sol_tumor)
+```
+
+```{julia}
+synth_data = load(@projectroot("data", "derived", "synthetic-data.rds"))
+
+observations = synth_data[3]
+true_params  = synth_data[4]
+target_Y = @pull(@filter(observations, time == 56.0), TUMOR)
+```
+
+```{julia}
+# update prob object to account for the updated param values that were used to create the synthetic data
+keyss = Symbol.(synth_data[1][4])
+valuess = exp.(values(synth_data[1][1]))
+p_update = ComponentArray(NamedTuple{Tuple(keyss)}(Tuple(valuess)))
+
+p_update = ComponentArray(NamedTuple{tuple(keyss...)}(valuess))
+
+p_update = ComponentArray((; p_mean..., p_update...))
+
+prob0 = remake(prob0; p=p_update)
+```
+
+```{julia}
+plot(observations.time, observations.TUMOR, group=observations.ID, legend=false)
+```
+
+
+## Simulate Training Data
+
+```{julia}
+# this block not used right now
+n_Y = 150
+n_id = 30
+
+#idxs = findall(in(["dmax", "RTK1t"], synth_data[1][4]))
+idxs = findall(in("dmax", synth_data[1][4]))[1]
+
+# these params are on log scale
+means = synth_data[1][1][idxs]
+sds = [synth_data[1][2][i, i] for i in idxs]
+
+true_params_gen = DataFrame(
+    ID = 1:n_id,
+    dmax = exp.(rand(Normal(means[1], sds[1]), n_id))#,
+    #RTK1t = exp.(rand(Normal(means[2], sds[2]), n_id))
+)
+```
+
+## GAN Architecture
+
+```{julia}
+latent_dim = 1
+n_params = 1
+
+generator = Flux.Chain(
+    Dense(latent_dim, 4, leakyrelu),
+    Dense(4, 8, leakyrelu),
+    Dense(8, n_params)
+)
+
+discriminator = Flux.Chain(
+    Dense(1, 4, leakyrelu),
+    Dense(4, 8, leakyrelu),
+    Dense(8, 4, leakyrelu),
+    Dense(4, 1, sigmoid)
+)
+```
+
+## Training Setup
+
+```{julia}
+loss_fn(pred, labels) = Flux.binarycrossentropy(pred, labels)
+
+#d_optimizer = ADAM(5e-3)
+#g_optimizer = ADAM(5e-4)
+
+#d_optimizer = ADAM(1e-3, (0.5, 0.999))   # smaller LR, beta1=0.5
+#g_optimizer = ADAM(5e-4, (0.5, 0.999))   # slightly larger G LR
+
+#d_optimizer = ADAM(5e-4, (0.5, 0.999))   # smaller LR, beta1=0.5
+#g_optimizer = ADAM(5e-4, (0.5, 0.999))   # slightly larger G LR
+
+d_optimizer = ADAM(5e-4, (0.5, 0.999))   # smaller LR, beta1=0.5
+g_optimizer = ADAM(1e-3, (0.5, 0.999))   # slightly larger G LR
+
+d_opt_state = Flux.setup(d_optimizer, discriminator)
+g_opt_state = Flux.setup(g_optimizer, generator)
+```
+
+### initialize generator
+
+```{julia}
+# adjust bias to start at something reasonable
+dmax0 = prob0.p[:dmax]
+#RTK1t0 = prob0.p[:RTK1t]
+#generator[end].bias .= log.([dmax0, RTK1t0] .* 1.1)
+generator[end].bias .= log.([dmax0] .* 1.1)
+```
+
+### Pretrain Discriminator
+
+```{julia}
+function pretrain_discriminator!(discriminator, real_data, d_opt_state; epochs=5, batch_size=500)
+    fake_data = rand(Uniform(0.05, 18), length(real_data))
+    all_data = vcat(log.(real_data), log.(fake_data)) .- 1.0
+    labels = vcat(zeros(length(real_data)), ones(length(fake_data)))
+    
+    batches = [(all_data[i:min(i+batch_size-1, end)], 
+                labels[i:min(i+batch_size-1, end)]) 
+               for i in 1:batch_size:length(all_data)]
+    
+    for epoch in 1:epochs
+        for (x, y) in batches
+            x = reshape(x, 1, :)
+            y = reshape(y, 1, :)
+            grads = Flux.gradient(discriminator) do model
+                loss_fn(model(x), y)
+            end
+            Flux.update!(d_opt_state, discriminator, grads[1])
+        end
+        println("Pretrain epoch $epoch complete")
+    end
+end
+
+pretrain_discriminator!(discriminator, target_Y, d_opt_state)
+```
+
+## GAN Training Loop
+
+```{julia}
+batch_size = 600
+epochs = 100
+
+# collect full loss traces for later inspection/plotting
+d_losses = Float32[]
+g_losses = Float32[]
+
+function compute_output(p, prob=prob0)
+    p_tmp = prob.p
+    p_tmp.dmax = p[1]
+    #p_tmp.RTK1t = p[2]
+    prob_ = remake(prob; p=p_tmp)
+    sol_ = solve(prob_, Tsit5(), saveat=1.0)
+    return [sol_(ti)[:CELLS] for ti in sol_.t][end]
+end
+```
+
+```{julia}
+n_surr = 5000
+dmax_s = exp.(rand(Normal(log(prob0.p[:dmax]), 0.5), n_surr))
+Y_s = Float32[compute_output(d) for d in dmax_s]
+
+X_s = reshape(Float32.(log.(dmax_s)), 1, :)
+Y_s = reshape(Float32.(log.(Y_s) .- 1f0), 1, :)
+
+```
+
+```{julia}
+surrogate = Chain(Dense(1,16,leakyrelu), Dense(16,16,leakyrelu), Dense(16,1))
+optS = Flux.setup(ADAM(1e-3), surrogate)
+
+for _ in 1:2000
+    gs = Flux.gradient(surrogate) do m
+        ŷ = m(X_s)
+        Flux.mse(ŷ, Y_s)
+    end
+    Flux.update!(optS, surrogate, gs[1])
+end
+
+```
+
+```{julia}
+for epoch in 1:epochs
+    idx = rand(1:length(target_Y), batch_size)
+    real_Y = target_Y[idx]
+    
+    latent_vectors = randn(Float32, latent_dim, batch_size)
+    generated_params = exp.(generator(latent_vectors))
+
+    # -----------------------
+    # Discriminator step (aligned with surrogate)
+    # -----------------------
+    idx = rand(1:length(target_Y), batch_size)
+    real_Y = Float32.(target_Y[idx])
+
+    # generator -> dmax
+    latent_vectors = randn(Float32, latent_dim, batch_size)
+    gen_params = exp.(generator(latent_vectors))
+    gen_dmax = vec(gen_params[1, :])
+
+    # surrogate fake: produces log(Y) - 1 already
+    xg = reshape(Float32.(log.(gen_dmax)), 1, :)
+    fake_Yhat = vec(surrogate(xg))                     # length = batch_size
+
+    # real to same scale: log(Y) - 1
+    real_Yhat = Float32.(log.(real_Y) .- 1f0)          # length = batch_size
+
+    # combine into (1, 2*batch_size)
+    combined_Y = reshape(vcat(fake_Yhat, real_Yhat), 1, :)
+
+    # labels: fake=1, real=0 to match your original convention
+    combined_labels = reshape(vcat(ones(Float32, batch_size),
+                                zeros(Float32, batch_size)), 1, :)
+
+    # label smoothing/noise (optional)
+    combined_labels .+= 0.05f0 .* rand(Float32, size(combined_labels))
+
+    for _ in 1:2
+        grads = Flux.gradient(discriminator) do model
+            pred = model(combined_Y)
+            loss_fn(pred, combined_labels)
+        end
+        Flux.update!(d_opt_state, discriminator, grads[1])
+    end
+
+    
+    latent_vectors = randn(Float32, latent_dim, batch_size)
+    misleading_labels = zeros(Float32, 1, batch_size)
+    gen_params = exp.(generator(latent_vectors))
+
+    # ensure RTK1t is fixed for generator update as well
+    #gen_params[2, :] .= prob0.p[:RTK1t]
+
+    gen_Y = [compute_output(gen_params[:, i]) for i in 1:batch_size]
+
+    # grads = Flux.gradient(generator) do model
+    #     pred = discriminator(reshape(log.(gen_Y) .- 1.0, 1, :))
+    #     loss_fn(pred, misleading_labels)
+    # end
+
+    grads = Flux.gradient(generator) do model
+        gen_params = exp.(model(latent_vectors))           # dmax
+        x = reshape(Float32.(log.(vec(gen_params))), 1, :)
+        yhat = surrogate(x)                                # log(Y)-1 already
+        pred = discriminator(yhat)
+        loss_fn(pred, misleading_labels)
+    end
+
+
+    Flux.update!(g_opt_state, generator, grads[1])
+
+    # compute and store scalar losses for this epoch
+    current_d_loss = Float32(loss_fn(discriminator(reshape(combined_Y, 1, :)), reshape(combined_labels, 1, :)))
+    current_g_loss = Float32(loss_fn(discriminator(reshape(log.(gen_Y) .- 1.0, 1, :)), misleading_labels))
+    push!(d_losses, current_d_loss)
+    push!(g_losses, current_g_loss)
+
+    if epoch % 10 == 0
+        println("Epoch $epoch:")
+        current_d_loss = loss_fn(discriminator(reshape(combined_Y, 1, :)), reshape(combined_labels, 1, :))
+        current_g_loss = loss_fn(discriminator(reshape(log.(gen_Y) .- 1.0, 1, :)), misleading_labels)
+        println("  Discriminator loss: $current_d_loss")
+        println("  Generator loss: $current_g_loss")
+    end
+end
+
+# output full traces after training
+println("Full discriminator loss trace:")
+println(d_losses)
+println("Full generator loss trace:")
+println(g_losses)
+
+# optional: quick plot of loss traces (requires Plots)
+try
+    p_loss = plot(1:length(d_losses), d_losses, label="D loss", xlabel="Epoch", ylabel="Loss")
+    plot!(p_loss, 1:length(g_losses), g_losses, label="G loss")
+    display(p_loss)
+catch e
+    @warn "Could not plot loss traces: $e"
+end
+```
+
+
+
+## Results and Visualization
+
+```{julia}
+# ============================================================
+# Results + Visualization (clean + organized)
+# ============================================================
+
+# -----------------------
+# Helpers
+# -----------------------
+logitY(y) = log(y) - 1.0
+
+function overlay_hist(a, b; bins=30, normalize=:probability,
+                      labels=("Generated","True"), xlabel="", xscale=:identity)
+    p = histogram(a; bins=bins, normalize=normalize, alpha=0.45, label=labels[1],
+                  xlabel=xlabel, xscale=xscale)
+    histogram!(p, b; bins=bins, normalize=normalize, alpha=0.45, label=labels[2])
+    return p
+end
+
+# -----------------------
+# 1) Sample from generator + simulate outputs
+# -----------------------
+n_show = n_id  # number of VP samples to visualize
+
+latent = randn(Float32, latent_dim, n_show)
+gen_params = exp.(generator(latent))                      # (n_params, n_show)
+
+# If n_params == 1, treat this as dmax. Keep it explicit for readability.
+gen_dmax = vec(gen_params[1, :])
+
+# Simulate tumor at t=56 for each generated parameter (real model, not surrogate)
+gen_Y = Float32[compute_output(gen_dmax[i]) for i in 1:n_show]
+
+# -----------------------
+# 2) Plot A: dmax distribution (Generated vs True)
+# -----------------------
+p_dmax = overlay_hist(gen_dmax, true_params.dmax;
+    labels=("Generated dmax", "True dmax"),
+    xlabel="dmax",
+    xscale=:log10
+)
+
+# -----------------------
+# 3) Plot B: Tumor at 56 distribution (Generated vs Target)
+# -----------------------
+p_Y = overlay_hist(gen_Y, Float32.(target_Y);
+    labels=("Generated Y(56)", "Target Y(56)"),
+    xlabel="Tumor size at day 56"
+)
+
+# -----------------------
+# 4) Plot C: Discriminator curve + overlaid hist on twin axis
+# -----------------------
+Y_grid = collect(range(0.01, 7.0, length=200))
+x = reshape(Float32.(logitY.(Y_grid)), 1, :)
+p_fake = vec(discriminator(x)')  # Vector for plotting
+
+p_disc = plot(Y_grid, p_fake;
+    label="D(Y): P(fake)",
+    xlabel="Y (tumor size)",
+    ylabel="P(fake)",
+    size=(500, 350),
+    ylim=(0, 1)
+)
+
+# Show data density on a secondary y-axis (same x-axis)
+histogram!(twinx(), gen_Y;    bins=30, normalize=:probability, alpha=0.35, label="Generated Y")
+histogram!(twinx(), target_Y; bins=30, normalize=:probability, alpha=0.35, label="Target Y")
+
+# -----------------------
+# 5) Combine layout
+# -----------------------
+plot(p_dmax, p_Y, p_disc;
+    layout=(1, 3),
+    size=(1200, 350),
+    legend=:topright
+)
+```
+
+
+```{julia}
+df_Y = DataFrame(obs = target_Y, pred = gen_Y)
+df_Y = @pivot_longer(df_Y, obs:pred)
+
+boxplot(df_Y.variable, df_Y.value)
+#violin(df_Y.variable, df_Y.value)
+```
+
+```{julia}
+df_dmax = DataFrame(true_dmax = true_params.dmax, gen_dmax = gen_params[1,:])
+df_dmax = @pivot_longer(df_dmax, true_dmax:gen_dmax)
+boxplot(df_dmax.variable, df_dmax.value)
+```

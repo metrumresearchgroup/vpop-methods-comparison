@@ -1,0 +1,89 @@
+\section{Discussion}
+
+The generation of \glspl{VPOP} is critical for conveying uncertainty in difficult-to-parameterize \gls{QSP} models.
+Several generation methods exist, but the field has historically relied heavily on the Allen method \cite{allen2016}.
+This traditional approach yields robust results but remains cumbersome to implement and iterate upon.
+We evaluated several legacy and emerging methods using a targeted case study under constrained data conditions.
+This direct comparison allowed us to establish initial, practical heuristics for method selection.
+
+Dense calibration data allowed almost all evaluated methods to generate accurate virtual populations.
+The primary exception was \gls{MAP} Bayes, which produced under-dispersed parameter distributions.
+This under-dispersion was likely a result of $\eta$-shrinkage, where individual estimates regress toward the population mean \cite{savic2009shrinkage}.
+Still, \gls{MAP} Bayes remains a useful option for rapidly generating baseline \glspl{VPOP} if compute time is the main constraint and under-dispersion is acceptable.
+The method is also highly familiar to pharmacometricians and straightforward to implement using standard software.
+The other methods successfully recovered both the true parameter distributions and the resulting tumor response profiles when data were rich.
+
+The most critical differences between these frameworks emerged in the more realistic sparse data scenario.
+Both \gls{MAP} Bayes and the \gls{GAN} suffered from under-dispersion when data were limited.
+They arrive at this limitation through different mechanisms, but both methods are fundamentally constrained by their optimization objectives.
+For \gls{MAP} Bayes, sparse individual data forces $\eta$-shrinkage, which artificially deflates the estimated population covariance ($\hat{\Sigma}$).
+For the \gls{GAN}, the discriminator overfits the sparse training examples.
+This forces the generator into partial mode collapse, where it drops the tails of the distribution \cite{arora2017generalization}.
+Both methods ultimately fail to capture population parameter uncertainty.
+Future applications could mitigate \gls{GAN} mode collapse by utilizing Wasserstein distance with gradient penalty (WGAN-GP) \cite{gulrajani2017improved} or minibatch discrimination \cite{salimans2016improved}, which explicitly incentivize sample diversity.
+Adopting these techniques, however, substantially increases both algorithmic and engineering complexity, raising the barrier to entry for modelers outside of specialized machine learning fields.
+
+\Gls{SMCABC} avoids both individual-level shrinkage and point-estimate mode collapse.
+Its hierarchical Bayesian framework explicitly captures parameter uncertainty as wider posterior distributions when data are limited.
+Virtual populations generated via \gls{SMCABC} inherit this uncertainty, resulting in a realistically dispersed population that hedges against the small sample size.
+However, this theoretical advantage trades efficiency for rigor.
+\Gls{SMCABC} requires continuous, in-loop execution of the underlying mechanistic model.
+This computational burden is high but can be managed through parallelization.
+
+A distinct operational advantage of \gls{MAP} Bayes, the \gls{GAN}, and \gls{SMCABC} is their capacity to act as continuous generative samplers.
+These frameworks capture the underlying parameter distributions directly once they converge.
+Researchers can instantly simulate an arbitrary number of new virtual individuals without retrospectively expanding or regenerating a discrete patient pool.
+This stands in sharp contrast to two-stage filtering frameworks like the Allen method.
+In the Allen method, the size, diversity, and resolution of the final virtual population remain fundamentally bounded by the scale of the ``plausible population.''
+
+Rieger \textit{et al.}\ \cite{rieger2018improving} previously attempted to ease this computational bottleneck by testing faster optimization algorithms within the Allen framework, ultimately concluding that generating patients more rapidly came at the direct cost of population diversity. 
+Our analysis extends this general conclusion to a broader set of methods.
+We demonstrated that this fundamental trade-off of computational efficiency versus parametric fidelity persists across distinct statistical approaches. 
+Replacing the Allen method with generative or Bayesian frameworks changes the mechanism of the compromise (e.g., trading mode collapse or $\eta$-shrinkage for rapid runtimes), but the underlying friction remains the same.
+
+Computation time and implementation complexity are critical practical considerations.
+\Gls{SMCABC} required the most compute time across all data scenarios.
+This computational burden can be managed by parallelizing the model simulations for individual parameter sets within each generation.
+However, parallelization significantly increases the complexity of the codebase.
+We developed a custom \gls{SMCABC} algorithm to maintain complete control over the parallelization architecture.
+Standard R packages often lack this level of granular control.
+Python libraries such as \textbf{pyABC} \cite{klinger2018pyabc} offer a scalable alternative for researchers seeking pre-built solutions.
+
+The \gls{GAN} method introduces significant theoretical and software complexities.
+Users must invest substantial time learning to tune neural network hyperparameters.
+Implementing this framework efficiently also requires moving away from industry-standard software.
+Most pharmacometricians rely heavily on R for their daily modeling workflows.
+Transitioning from R to Julia represents a major barrier to adoption for many research teams.
+However, these steep technical investments directly enable the massive reduction in compute time.
+We achieved these rapid runtimes by leveraging the Julia SciML ecosystem \cite{rackauckas2017differentialequations,rackauckas2020universal}.
+This ecosystem provides the highly efficient ODE differentiation required to train the networks.
+
+The relative novelty of \gls{SMCABC} and \glspl{GAN} in \gls{QSP} may deter researchers operating under tight timelines. However, AI coding assistants substantially lower this barrier to entry; indeed, we benefited directly from this accelerated workflow when implementing our models.
+They quickly bridge gaps in familiarity with specific mathematical algorithms or novel software packages.
+Technical novelty is therefore no longer the primary bottleneck for \textit{implementing} these emerging frameworks.
+Nonetheless, a deep conceptual \textit{understanding} of the underlying algorithms remains paramount.
+
+Our case study was relatively small.
+The results still provide initial heuristics for method selection based on data availability, project resources, and technical expertise.
+\Gls{SMCABC} should be the default choice when accuracy is the highest priority and teams possess strong technical skills.
+This method excels when data are very sparse or researchers are highly uncertain about the true parameter values.
+\Gls{MAP} Bayes offers the most accessible path to a ``good enough'' virtual population.
+This method is ideal when project timelines are tight, computational budgets are strict, or advanced technical skills are a limiting factor.
+The \gls{GAN} provides a powerful alternative for teams needing to rapidly and repeatedly generate new populations.
+This generation speed makes it ideal for projects that require constantly revisiting the model for new exploratory simulations.
+Researchers using the \gls{GAN} should ensure they have decently dense calibration data.
+Otherwise, they must be willing to accept some loss of \gls{IIV} due to parameter under-dispersion.
+Deploying this generative framework also requires advanced technical skills to navigate machine learning architectures and novel software ecosystems (but see above about the use of AI coding assistants).
+
+In the absence of the individual-level data utilized in our case study, the Allen method remains the best option. 
+If the available target population comes from a summary of individual-level data, such as a mean and standard deviation, the Allen method will likely outperform the other methods presented here, which rely on dispersed data points to estimate the unknown distribution of parameters. 
+The ``plausible population'' approach associated with the Allen method, however, is well suited to generating \glspl{VPOP} from aggregate summary statistics \cite{allen2016, rieger2018improving}.
+
+This analysis directly bridged distinct mathematical traditions that rarely intersect in the literature.
+Traditional pharmacometrics relies heavily on \gls{MAP} Bayes for its familiarity and operational speed.
+Systems biology favors \gls{SMCABC} for its rigorous handling of parameter uncertainty.
+Machine learning literature increasingly promotes \gls{GAN} architectures for rapid synthetic data generation.
+Our direct comparison under identical data constraints revealed the practical trade-offs of each paradigm.
+There is no single solution for virtual population generation in \gls{QSP}.
+Researchers must instead align their chosen methodology with the specific data limitations and operational constraints of their clinical program.
+These initial heuristics provide a foundation that can now be expanded to accommodate more complex model, data, and methodological scenarios.

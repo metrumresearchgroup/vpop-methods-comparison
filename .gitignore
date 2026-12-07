@@ -1,0 +1,40 @@
+.Rproj.user
+.Rhistory
+.RData
+.Ruserdata
+.DS_Store
+bin/*
+!bin/.gitkeep
+!bin/pkgr-grid-install
+libs
+
+# SMC-ABC temporary files and logs
+script/smc-abc/logs/
+script/smc-abc/archive/
+model_step*
+output_step*
+tolerance_step*
+n_simul_tot_step*
+p_acc_step*
+
+# --- Core LaTeX Trash ---
+*.aux
+*.log
+*.out
+*.fls
+*.fdb_latexmk
+*.synctex.gz
+*.synctex(busy)
+
+# --- Document Structure & Bibliography ---
+*.toc
+*.lof
+*.lot
+*.bbl
+*.bcf
+*.blg
+*.run.xml
+./deliv/manuscript/manuscript.pdf
+./deliv/poster/poster.pdf
+
+.vscode

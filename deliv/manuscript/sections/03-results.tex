@@ -1,0 +1,50 @@
+\section{Results}
+
+The simulated datasets exhibit the anticipated therapeutic trends across treatment arms (Figure \ref{fig:datasets}). 
+Relative tumor size increases gradually in the placebo group, whereas it declines across all active treatment arms. 
+The most pronounced reduction in tumor burden is observed in the Cobi + ERKi arm, underscoring the important role of the $w_{\mathrm{OR}}$ parameter in dictating \gls{VPOP} response dynamics. The distribution of individual trajectories illustrates the contrasting resolution and information density between the dense and sparse datasets. 
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[]{../figure/sim-trajectories.pdf}
+  \caption{Simulated relative tumor size trajectories for the dense and sparse datasets used for parameter calibration. MEKi = MEK inhibitor; Cetu = Cetuximab; ERKi = ERK inhibitor; Cobi = Cobimetinib.}
+  \label{fig:datasets}
+\end{figure}
+
+All methods generated \glspl{VPOP} (defined by parameter distributions, not response distributions) that captured the central tendency of the true distribution of the test set, whether calibrated to the dense or sparse datasets (Figure \ref{fig:param-comps}).
+The \gls{MAP} Bayes method failed to capture the extreme tails of the true $d_{\mathrm{max}}$ and $w_{\mathrm{OR}}$ distributions in both the dense and sparse dataset scenarios.
+The \gls{GAN} method produced distributions of $d_{\mathrm{max}}$ similar to truth under the dense and sparse data scenarios, but was under-dispersed for $w_{\mathrm{OR}}$ in the sparse scenario.
+The \gls{SMCABC} method performed well for both parameters under both dataset scenarios, exhibiting only slight over-dispersion for $d_{\mathrm{max}}$ in the sparse dataset scenario.
+
+Parameter under-dispersion directly worsened the accuracy of the simulated tumor responses.
+In the sparse data scenario, both \gls{MAP} Bayes and the \gls{GAN} failed to reproduce the slight bimodality seen in the true tumor responses at days 28 and 56 (Figure \ref{fig:tumor-comps}). 
+In contrast, the \gls{SMCABC} response distributions closely tracked the true distribution. The $W_1$ scores and relative errors confirm these visual trends (Table \ref{tab:final-comps}). 
+Under sparse conditions, the \gls{GAN} produced the largest day 56 relative error (21.6\%), followed by \gls{MAP} Bayes (13.7\%) and \gls{SMCABC} (8.61\%). 
+Accuracy improved for all methods in the dense data scenario, though \gls{SMCABC} remained the most accurate, yielding a day 56 relative error of 1.32\% compared to 5.45\% for the \gls{GAN} and 9.20\% for \gls{MAP} Bayes.
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[]{../figure/param-dist-comps.pdf}
+  \caption{Comparison of target distribution matching across the evaluated virtual population generation methods for $d_{\mathrm{max}}$ and $w_{\mathrm{OR}}$. The violin plots show the density distribution of parameter sets for each approach. The ``Truth'' is the parameter distribution used to simulate the test set.}
+  \label{fig:param-comps}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[]{../figure/tumor-comps.pdf}
+  \caption{Comparison of relative tumor size distributions across the evaluated virtual population generation methods applied to the dense (A) and sparse (B) datasets, stratified by treatment arm and simulation day. The violin plots show the density distribution of relative tumor size for each approach. The ``Truth'' is the simulated outcome from the test set.}
+  \label{fig:tumor-comps}
+\end{figure}
+
+The high accuracy of \gls{SMCABC} came with a much higher computational cost. 
+While \gls{MAP} Bayes and the \gls{GAN} required at most 23.5 core-minutes in the dense scenario, their compute times dropped to roughly 1 core-minute or less when using sparse data (Table \ref{tab:final-comps}).
+The \gls{GAN} was particularly efficient, requiring only 2.50 core-minutes to train on the dense dataset. In contrast, \gls{SMCABC} was the slowest method, requiring between 700 and 800 core-minutes across both scenarios.
+Its compute time remained similar between the dense and sparse datasets because the algorithm simulates a fixed mini-cohort size for its distance evaluations regardless of the original sample size. 
+However, parallelizing \gls{SMCABC} across 16 CPU cores reduced the actual wall-clock runtime to approximately 45 minutes.
+
+\begin{table}[ht]
+  \centering
+  \caption{Estimation accuracy and computational cost for each parameter estimation method, grouped by data density scenario.}\label{tab:final-comps}
+  \input{../table/comp-table.tex}
+\end{table}
+\clearpage

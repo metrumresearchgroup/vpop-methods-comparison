@@ -1,0 +1,247 @@
+---
+title: "GAN for Pharmacokinetic Modeling in Julia"
+format: html
+jupyter: julia-1.11
+---
+
+## Introduction
+
+This notebook demonstrates how to use a Generative Adversarial Network (GAN) to model pharmacokinetic (PK) data using Julia. We simulate a two-compartment PK model with first-order absorption and train a GAN to generate plausible PK parameters that reproduce observed drug concentrations.
+
+<!-- ![](images/gan-schematic.png) -->
+
+*This code works but Vc is not well estimated*
+
+## Environment Setup
+
+```{julia}
+using ProjectRoot
+using Pkg; Pkg.activate(@projectroot)
+#cd(@__DIR__)
+#using Pkg; Pkg.activate("..")
+using Flux, DifferentialEquations, Distributions, Plots
+using Random: seed!
+using SciMLSensitivity
+using ModelingToolkit
+using RData
+using Tidier, TidierStrings
+using CSV
+using Flux
+using ComponentArrays
+```
+
+```{julia}
+seed!(1234)  # For reproducibility
+```
+
+## Load model
+
+```{julia}
+include(@projectroot("script", "gan", "funcs.jl"))
+include(@projectroot("model", "julia", "mapk-mtk.jl"))
+```
+
+```{julia}
+@mtkbuild mapk = MAPK()
+```
+
+```{julia}
+tspan = (0.0, 56.0)
+prob = ODEProblem(mapk, [], tspan)
+```
+
+```{julia}
+vpop = CSV.read(@projectroot("data", "derived", "mapk_vpop.csv"), DataFrame)
+```
+
+```{julia}
+u0_mean, p_mean = compute_mean_params(vpop, mapk)
+```
+
+```{julia}
+prob0 = remake(prob; u0=u0_mean, p=p_mean)
+```
+
+```{julia}
+sol = solve(prob0, Tsit5())
+```
+
+```{julia}
+plot(sol, idxs = :CELLS)
+```
+
+```{julia}
+synth_data = load(@projectroot("data", "derived", "synthetic-data.rds"))
+
+observations = synth_data[3]
+true_params  = synth_data[2]
+target_Y = observations.TUMOR
+```
+
+```{julia}
+plot(observations.time, observations.TUMOR, group=observations.ID, legend=false)
+```
+
+
+
+## Simulate Training Data
+
+```{julia}
+n_Y = 150
+
+true_params = DataFrame(
+    ID = 1:n_Y,
+    dmax = exp.(rand(Normal(log(0.045), 0.1), n_Y)),
+    RTK1t = exp.(rand(Normal(log(0.3), 1.3), n_Y))
+)
+```
+
+## GAN Architecture
+
+```{julia}
+latent_dim = 3
+n_params = 2
+
+generator = Flux.Chain(
+    Dense(latent_dim, 4, leakyrelu),
+    Dense(4, 8, leakyrelu),
+    Dense(8, n_params)
+)
+
+discriminator = Flux.Chain(
+    Dense(1, 4, leakyrelu),
+    Dense(4, 8, leakyrelu),
+    Dense(8, 4, leakyrelu),
+    Dense(4, 1, sigmoid)
+)
+```
+
+## Training Setup
+
+```{julia}
+loss_fn(pred, labels) = Flux.binarycrossentropy(pred, labels)
+
+d_optimizer = ADAM(5e-3)
+g_optimizer = ADAM(5e-4)
+
+d_opt_state = Flux.setup(d_optimizer, discriminator)
+g_opt_state = Flux.setup(g_optimizer, generator)
+```
+
+### initialize generator
+
+```{julia}
+# adjust bias to start at something reasonable
+generator[end].bias .= log.([0.05, 0.5] .* 1.2)
+```
+
+### Pretrain Discriminator
+
+```{julia}
+function pretrain_discriminator!(discriminator, real_data, d_opt_state; epochs=5, batch_size=500)
+    fake_data = rand(Uniform(0.05, 18), length(real_data))
+    all_data = vcat(log.(real_data), log.(fake_data)) .- 1.0
+    labels = vcat(zeros(length(real_data)), ones(length(fake_data)))
+    
+    batches = [(all_data[i:min(i+batch_size-1, end)], 
+                labels[i:min(i+batch_size-1, end)]) 
+               for i in 1:batch_size:length(all_data)]
+    
+    for epoch in 1:epochs
+        for (x, y) in batches
+            x = reshape(x, 1, :)
+            y = reshape(y, 1, :)
+            grads = gradient(discriminator) do model
+                loss_fn(model(x), y)
+            end
+            Flux.update!(d_opt_state, discriminator, grads[1])
+        end
+        println("Pretrain epoch $epoch complete")
+    end
+end
+
+pretrain_discriminator!(discriminator, target_Y, d_opt_state)
+```
+
+## GAN Training Loop
+
+```{julia}
+batch_size = 600
+epochs = 100
+
+function compute_output(p; prob=prob0)
+    prob_ = remake(prob; p=[:dmax => p[1], :RTK1t => p[2]])
+    sol_ = solve(prob_, Tsit5(), saveat=tspan[end])
+    return sol_[:CELLS]
+end
+
+for epoch in 1:epochs
+    idx = rand(1:length(target_Y), batch_size)
+    real_Y = target_Y[idx]
+    
+    latent_vectors = randn(Float32, latent_dim, batch_size)
+    generated_params = exp.(generator(latent_vectors))
+    
+    fake_Y = [compute_output(generated_params[:, i]) for i in 1:batch_size]
+    noisy_Y = real_Y .* rand(Uniform(0.25, 6), batch_size)
+    
+    combined_Y = vcat(fake_Y, noisy_Y, real_Y, real_Y)
+    combined_Y = log.(combined_Y) .- 1.0
+    combined_labels = vcat(ones(batch_size), ones(batch_size), zeros(batch_size), zeros(batch_size))
+    combined_labels .+= 0.05 .* rand(Float32, size(combined_labels))
+    
+    for _ in 1:2
+        grads = gradient(discriminator) do model
+            pred = model(reshape(combined_Y, 1, :))
+            loss_fn(pred, reshape(combined_labels, 1, :))
+        end
+        Flux.update!(d_opt_state, discriminator, grads[1])
+    end
+    
+    latent_vectors = randn(Float32, latent_dim, batch_size)
+    misleading_labels = zeros(Float32, 1, batch_size)
+    gen_params = exp.(generator(latent_vectors))
+    gen_Y = [compute_output(gen_params[:, i]) for i in 1:batch_size]
+
+    grads = gradient(generator) do model
+        pred = discriminator(reshape(log.(gen_Y) .- 1.0, 1, :))
+        loss_fn(pred, misleading_labels)
+    end
+    Flux.update!(g_opt_state, generator, grads[1])
+
+    if epoch % 10 == 0
+        println("Epoch $epoch:")
+        current_d_loss = loss_fn(discriminator(reshape(combined_Y, 1, :)), reshape(combined_labels, 1, :))
+        current_g_loss = loss_fn(discriminator(reshape(log.(gen_Y) .- 1.0, 1, :)), misleading_labels)
+        println("  Discriminator loss: $current_d_loss")
+        println("  Generator loss: $current_g_loss")
+    end
+end
+```
+
+## Results and Visualization
+
+```{julia}
+latent_samples = randn(Float32, latent_dim, n_Y)
+generated_params = exp.(generator(latent_samples))
+
+generated_Y = [compute_output(generated_params[:, i]) for i in 1:n_Y]
+
+p1 = histogram(generated_params[1,:], label="Generated CL", alpha=0.5)
+histogram!(p1, true_params.CL, label="True CL", alpha=0.5)
+
+p2 = histogram(generated_params[2,:], label="Generated Vc", alpha=0.5)
+histogram!(p2, true_params.Vc, label="True Vc", alpha=0.5)
+
+p3 = histogram(generated_Y, label="Generated Y", alpha=0.5)
+histogram!(p3, target_Y, label="True Y", alpha=0.5)
+
+test_Y = range(0.01, 7, length=100)
+discrim_preds = discriminator(reshape(log.(test_Y) .- 1.0, 1, :))'
+
+p4 = plot(test_Y, discrim_preds, label="Discriminator output", xlabel="Concentration", ylabel="P(fake)")
+histogram!(twinx(), generated_Y, label="Generated", alpha=0.5, bins=30)
+histogram!(twinx(), target_Y, label="True", alpha=0.5, bins=30, color="orange")
+
+plot(p1, p2, p3, p4, layout=(2,2), size=(800,600), legend=:topright)
+```

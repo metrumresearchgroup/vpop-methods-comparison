@@ -1,0 +1,277 @@
+#!/bin/sh
+# shellcheck disable=SC3043
+#   Note: shell must support non-POSIX 'local'.
+
+set -eu
+
+usage_header () {
+    printf 'usage: %s [-- [<argument>...]]\n' "$0"
+    printf '       %s --help\n' "$0"
+}
+
+usage () {
+    usage_header
+    cat <<'EOF'
+
+Call 'pkgr install <argument>...' synchronously on a worker node.
+If no workers are online, first wake one and wait for it to spin up.
+
+This command supports Metworx workflows with either an SGE or Slurm
+scheduler.
+
+Examples
+
+  Run 'pkgr install' on a worker node:
+
+    $ ./bin/pkgr-grid-install
+
+  Run 'pkgr install --loglevel=debug' on a worker node:
+
+    $ ./bin/pkgr-grid-install -- --loglevel=debug
+
+Use case
+
+  Running 'pkgr install' on a _head_ node with a good number of CPUs
+  can speed up the initial installation of a project's R packages.  If
+  that many CPUs aren't needed after that point, you can configure the
+  head node with enough CPUs to make 'pkgr install' speedy and then
+
+    * continue to use that many CPUs for the main project work,
+      accepting the extra cost
+
+    * shut down the workflow, wait for the disk to be available, and
+      then start a new workflow with a reduced number of CPUs
+
+  This command provides an alternative to the second option: start the
+  head node with the number of CPUs you need for project work and
+  configure the worker nodes with the greater number of CPUs you want
+  for 'pkgr install'.  It's slower than the first option, because you
+  have to wait for a worker to spin up, but it's faster than the
+  second option (restarting the head node).
+
+Caveats
+
+  * Due to the overhead of transferring files over the network, expect
+    a 'pkgr install' call on a worker node with a given number of CPUs
+    to be slower than a call on a head node with the same number of
+    CPUs.  How much slower depends on various details, including which
+    particular packages are being installed.
+
+    As a single point of reference: on a Metworx 24-04.03.00 workflow,
+    calling 'pkgr install' took 9.7 minutes on a head node with *8*
+    vCPUs (and 32 GB RAM) in the templates/msproject repo (d398496)
+    with no cached files.  Clearing the caches, the same call took 5.7
+    minutes on a worker with *16* vCPUs (and 32 GB RAM), preceded by a
+    6 minute wait for the worker to come up.
+
+  * This command will abort if a pkgr.yml does not exist in the
+    current directory, regardless of whether pkgr's --config option is
+    specified.
+
+  * The check for whether any workers are online doesn't consider
+    whether all workers' CPUs are claimed by other jobs.  If they are,
+    an SGE submission of 'pkgr install' will fail.  The Slurm
+    submission will succeed, but there will be a delay (without a
+    message) as a new worker comes up.
+
+  * For SGE submissions, the 'pkgr install' job may get added to an
+    existing worker, competing with the existing jobs to use the
+    worker's CPUs.
+
+    When 'pkgr install' runs on the worker, it will make use of all of
+    the worker's CPUs.  However, the job does not request that number
+    of CPUs, so the scheduler may put the job on any worker that
+    doesn't already have all of its CPUs claimed by other jobs.
+EOF
+}
+
+die () {
+    printf >&2 '%s\n' "$*"
+    exit 1
+}
+
+# usage: {sge,slurm}_worker_is_up
+#
+# Exit with a zero status if it looks like any workers are already
+# awake.
+
+# There is some chance that these functions catch a worker that's on
+# its way down.  In addition, a worker may be up but fully claimed by
+# existing jobs.  srun will happily block until a worker comes up, so
+# the fallout of a wrong answer here is just the lack of a "waiting
+# for ... worker" message.  The qrsh, on the other hand, will fail.
+
+sge_worker_is_up () {
+    qstat -F | grep -q queuename
+}
+
+slurm_worker_is_up () {
+    test "$(sinfo --noheader --format='%t')" != 'idle~'
+}
+
+# usage: {sge,slurm}_wake_up_worker <name> <directory>
+#
+# Submit a job named <name> to wake up a worker.  The job may create
+# any needed files under <directory>.
+
+sge_wake_up_worker () {
+    local name
+    local outdir
+
+    name=$1
+    outdir=$2
+
+    qsub -N "$name" -wd "$outdir" -o wakeup.out -j y -b y -shell n \
+         touch up \
+         >"$outdir/wakeup-submit.stdout" 2>"$outdir/wakeup-submit.stderr" || :
+
+    printf >&2 'waiting for an SGE worker'
+    for _ in $(seq 90)
+    do
+        if test -e "$outdir/up"
+        then
+            printf >&2 '\n'
+            return 0
+        fi
+
+        printf >&2 '.'
+        sleep 10
+    done
+
+    printf >&2 '\nwaited 15 minutes; giving up\n'
+    exit 1
+}
+
+slurm_wake_up_worker () {
+    printf >&2 'waiting for a Slurm worker...\n'
+    # NB: Invoke sleep rather than a noop like true to give time for
+    # the worker to become available in Slurm's eyes.
+    srun --exclusive --job-name="$1" -I900 --pty sleep 1
+}
+
+# usage: {sge,slurm}_run <name> <program> [<arg>...]
+#
+# Submit a synchronous job named <name> that calls <program> with
+# <arg>... as its arguments.
+
+sge_run () {
+    local name
+    local prog
+
+    name=$1
+    shift
+    prog=$1
+    shift
+
+    qrsh -N "$name" -cwd -pty y -V -b y "$prog" "$@"
+}
+
+slurm_run () {
+    local name
+    local prog
+
+    name=$1
+    shift
+    prog=$1
+    shift
+
+    srun --exclusive --job-name="$name" --pty --export=all "$prog" "$@"
+}
+
+# usage: write_wrapper <file>
+write_wrapper () {
+    local outfile
+
+    outfile=$1
+    cat<<'EOF' >"$outfile"
+#!/bin/sh
+
+set -eu
+
+printf 'running `pkgr install` on worker (%s, %d cores)\n' "$(hostname)" "$(nproc)"
+
+# Unset QRSH_COMMAND because it uses 0xFF as a delimiter,
+# which will cause R to fail with "invalid multibyte string".
+unset QRSH_COMMAND
+
+pkgr install "$@"
+EOF
+
+    chmod +x "$outfile"
+}
+
+main () {
+    while test $# -gt 0
+    do
+        case "$1" in
+            -h|--help)
+                usage
+                exit 0
+                ;;
+            --)
+                shift
+                break
+                ;;
+            *)
+                printf >&2 'unknown argument: %s\n\n' "$1"
+                usage_header 1>&2
+                exit 1
+                ;;
+        esac
+        shift
+    done
+
+    # The caller could specify another file via --config, but don't
+    # bother supporting that case because 1) this script is for
+    # templates/msproject, where we know a pkgr.yml exists and 2) it
+    # avoids someone calling this script from the wrong location and
+    # not finding out until a worker wakes up and the 'pkgr install'
+    # calls fails.
+    test -f pkgr.yml || die 'no pkgr.yml in current directory'
+    test -n "${METWORX_VERSION-}" || die "$0 requires Metworx"
+
+    case "$(pwd -P)" in
+        /data/*)
+            ;;
+        *)
+            die "$0 must be invoked from under /data/"
+            ;;
+    esac
+
+    command -v pkgr >/dev/null || die 'pkgr command not found in PATH'
+
+    if command -v sbatch >/dev/null
+    then
+        worker_is_up=slurm_worker_is_up
+        # The wake-up function isn't necessary for Slurm because srun
+        # will block, but provide one so that there's an indication
+        # about what's happening.
+        wake_up_worker=slurm_wake_up_worker
+        run_cmd=slurm_run
+    elif command -v qsub >/dev/null
+    then
+        worker_is_up=sge_worker_is_up
+        wake_up_worker=sge_wake_up_worker
+        run_cmd=sge_run
+    else
+        die 'PATH unexpectedly has neither sbatch or qsub'
+    fi
+
+    data_topdir=$HOME/.local/pkgr-grid-install
+    mkdir -p "$data_topdir"
+    tag=$(date +%s)
+    data_dir=$(mktemp -d "$data_topdir/$tag"-XXXX)
+    trap 'rm -rf "$data_dir"' 0
+
+    wrapper=$data_dir/run
+
+    write_wrapper "$wrapper"
+
+    "$worker_is_up" || "$wake_up_worker" wakeup-"$tag" "$data_dir"
+    # Note: there's a race here between the check that a worker is up
+    # and running the command.  Hopefully it's very unlikely to hit in
+    # practice.
+    "$run_cmd" pkgr-install-"$tag" "$wrapper" "$@"
+}
+
+main "$@"
